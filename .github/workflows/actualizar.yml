@@ -1,16 +1,38 @@
-name: actualizar noticias
+# Actualiza las noticias cada día, recalcula el análisis y publica el dashboard en GitHub Pages.
+name: actualizar noticias y publicar
 
 on:
   schedule:
-    - cron: '0 11 * * *'   # todos los días a las 7:00 am de bolivia
-  workflow_dispatch:        # permite correrlo a mano
+    - cron: '0 11 * * *'        # todos los días a las 7:00 a.m. de Bolivia (11:00 UTC)
+  workflow_dispatch:             # permite ejecutarlo a mano desde la pestaña Actions
+    inputs:
+      limite:
+        description: 'Noticias nuevas por medio (usa 50 la primera vez y 20 el uso diario)'
+        default: '20'
+  push:
+    branches: [main]
+    paths: ['docs/**']           # si cambias el index.html o los datos a mano, solo vuelve a publicar
 
 permissions:
-  contents: write
+  contents: write                # guardar los JSON y la bitácora en el repositorio
+  pages: write                   # publicar en GitHub Pages
+  id-token: write
+
+concurrency:
+  group: radar-noticias
+  cancel-in-progress: false
+
+env:
+  TZ: America/La_Paz
+  LANG: C.UTF-8
+  LC_ALL: C.UTF-8
+  LIMITE_POR_MEDIO: ${{ github.event.inputs.limite || '20' }}
 
 jobs:
   actualizar:
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -18,18 +40,44 @@ jobs:
         with:
           use-public-rspm: true
 
-      - name: librerias del sistema
-        run: sudo apt-get update && sudo apt-get install -y libcurl4-openssl-dev libxml2-dev libssl-dev libglpk-dev libgmp-dev
+      - uses: r-lib/actions/setup-r-dependencies@v2
+        with:
+          packages: any::rvest any::httr any::tidyverse any::lubridate any::jsonlite any::stringi any::igraph any::Matrix any::SnowballC any::robotstxt any::gtrendsR any::forecast
 
-      - name: paquetes de r
-        run: Rscript -e 'install.packages(c("tidyverse","rvest","lubridate","jsonlite","httr","igraph","Matrix","SnowballC","robotstxt","gtrendsR"))'
+      # La base de noticias (con el texto completo) NO se sube al repositorio público:
+      # se guarda en la caché privada de GitHub Actions y se restaura en cada corrida.
+      - name: restaurar la base de noticias (caché privada)
+        uses: actions/cache@v4
+        with:
+          path: datos
+          key: datos-${{ github.run_id }}
+          restore-keys: |
+            datos-
 
-      - name: correr el proyecto
+      - name: correr el proyecto descargando noticias nuevas
         run: Rscript -e 'actualizar_datos <- TRUE; source("R/main.R")'
 
-      - name: guardar los datos nuevos
+      - name: guardar los datos del dashboard y la bitácora
         run: |
-          git config user.name "github-actions"
-          git config user.email "actions@github.com"
-          git add docs bitacora datos
-          git diff --staged --quiet || (git commit -m "actualizar datos" && git push)
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/data bitacora
+          git diff --staged --quiet || (git commit -m "actualizar datos" && git pull --rebase && git push)
+
+  desplegar:
+    needs: actualizar
+    if: always() && (needs.actualizar.result == 'success' || needs.actualizar.result == 'skipped')
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.publicar.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main              # toma el commit más reciente, incluido el de los datos nuevos
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+      - id: publicar
+        uses: actions/deploy-pages@v4

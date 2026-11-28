@@ -119,6 +119,7 @@ footer{padding:14px 0 36px;color:var(--foot);font-size:.85rem;font-weight:600;bo
     <button data-t="mapa">Mapa</button>
     <button data-t="agenda">Agenda y fuentes</button>
     <button data-t="tendencias">Tendencias</button>
+    <button data-t="series">Series de tiempo</button>
     <button data-t="bitacora">Bitácora</button>
     <button data-t="origen">Origen y método</button>
   </nav>
@@ -187,6 +188,22 @@ footer{padding:14px 0 36px;color:var(--foot);font-size:.85rem;font-weight:600;bo
     <div class="card"><h3>Correlación por tema</h3><div id="ttab"></div></div>
   </section>
 
+  <section class="panel" id="series">
+    <div class="card"><h2>Ritmo de publicación de los medios: serie de tiempo</h2>
+      <p class="sub">Noticias publicadas por hora (hora de Bolivia) en los últimos días completos y pronóstico de las próximas 24 horas.</p>
+      <p id="sres"></p><div id="ssvg"></div>
+    </div>
+    <div class="card"><h3>¿A qué hora publican?</h3>
+      <p class="sub">Promedio de noticias por hora del día. Es el patrón que se repite cada día y el que aprenden los modelos.</p>
+      <div id="sper"></div>
+    </div>
+    <div class="card"><h3>¿Qué modelo pronostica mejor?</h3>
+      <p class="sub">Cada modelo se prueba con los últimos días, que no vio al entrenarse.</p>
+      <div id="spru"></div><div id="smet"></div>
+    </div>
+    <div id="sinfo"></div>
+  </section>
+
   <section class="panel" id="bitacora">
     <div class="card"><h2>Bitácora automática del proyecto</h2>
       <div id="ultima"></div>
@@ -247,7 +264,7 @@ document.addEventListener('mousemove',e=>{
 /* ===== tema claro/oscuro ===== */
 const root=document.documentElement;
 root.dataset.theme='light';
-$('#tema').onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';if(D.noticias){renderMapa();renderAgenda();renderTend();if(histSel!=null)renderHistoria(histSel);}};
+$('#tema').onclick=()=>{root.dataset.theme=root.dataset.theme==='dark'?'light':'dark';if(D.noticias){renderMapa();renderAgenda();renderTend();renderSeries();if(histSel!=null)renderHistoria(histSel);}};
 
 /* ===== pestañas ===== */
 function tab(id){
@@ -639,6 +656,64 @@ function renderTend(){
   $('#ttab').innerHTML=`<div class="tw"><table><thead><tr><th>Tema</th><th>Días comparados</th><th>Correlación</th><th>Lectura</th></tr></thead><tbody>${T.correlaciones.map(c=>`<tr><td><b>${esc(c.tema)}</b></td><td>${c.dias||0}</td><td>${fx(c.correlacion)}</td><td>${interp(c.correlacion)}${c.dias&&c.dias<10&&c.correlacion!=null?' <small>(con tan pocos días es solo indicativa)</small>':''}</td></tr>`).join('')}</tbody></table></div>`;
 }
 
+/* ===== Series de tiempo ===== */
+const NOM_MOD={hw:'Holt-Winters',arima:'ARIMA',lm:'Regresión lineal',base:'Base (repetir el último día)'};
+const COL_MOD={hw:'#d97706',arima:'#2ca02c',lm:'#9467bd',base:'#7f7f7f'};
+function renderSeries(){
+  const S=D.ser,vacio=['#sres','#ssvg','#sper','#spru','#smet','#sinfo'];
+  if(!S||!S.ok){
+    vacio.forEach(i=>$(i).innerHTML='');
+    $('#ssvg').innerHTML='<p class="sub">'+esc(S&&S.motivo?S.motivo:'La serie de tiempo no está disponible en esta actualización')+'.</p>';
+    return;
+  }
+  const P=S.periodo,M=S.metricas,mej=M.reduce((a,b)=>b.rmse<a.rmse?b:a),base=M.find(m=>m.id==='base');
+  const W=900,L=44,Rr=16,Tp=14,plotH=230,H=300;
+  const grilla=(ymax,X0,X1)=>[0,1,2,3,4].map(k=>{const v=ymax*k/4,y=Tp+plotH-v/ymax*plotH;return `<line x1="${X0}" x2="${X1}" y1="${y}" y2="${y}" stroke="var(--bd)"/><text class="mut" x="${X0-8}" y="${y+4}" text-anchor="end" font-size="11">${nh(v)}</text>`;}).join('');
+  const dias=(horas,X,paso)=>{let s='',k=0;horas.forEach(h=>{if(h.slice(11,13)==='00'){if(k%paso===0) s+=`<line x1="${X(tms(h))}" x2="${X(tms(h))}" y1="${Tp}" y2="${Tp+plotH}" stroke="var(--bd)" stroke-dasharray="3 4"/><text class="mut" x="${X(tms(h))}" y="${Tp+plotH+16}" text-anchor="middle" font-size="11">${esc(fmtD(h))}</text>`;k++;}});return s;};
+
+  /* gráfico 1: serie real + pronóstico */
+  const hs=S.serie.h.map(tms),hf=S.pronostico.h.map(tms),t0=hs[0],t1=hf[hf.length-1];
+  const ymax=Math.max(4,Math.ceil(Math.max(...S.serie.n,...S.pronostico.alto)*1.05/4)*4);
+  const X=t=>L+(t-t0)/(t1-t0)*(W-L-Rr),Y=v=>Tp+plotH-v/ymax*plotH;
+  const tp0=tms(S.prueba.h[0]);
+  let s=grilla(ymax,L,W-Rr);
+  s+=`<rect x="${X(tp0).toFixed(1)}" y="${Tp}" width="${(X(hs[hs.length-1])-X(tp0)).toFixed(1)}" height="${plotH}" fill="var(--soft)" opacity=".8"/><text class="mut" x="${(X(tp0)+6).toFixed(1)}" y="${Tp+12}" font-size="11">días de prueba de los modelos</text>`;
+  s+=dias(S.serie.h.concat(S.pronostico.h),X,Math.max(1,Math.ceil(P.n_dias/9)));
+  const up=hf.map((t,i)=>X(t).toFixed(1)+','+Y(S.pronostico.alto[i]).toFixed(1)),lo=hf.map((t,i)=>X(t).toFixed(1)+','+Y(S.pronostico.bajo[i]).toFixed(1)).reverse();
+  s+=`<polygon points="${up.concat(lo).join(' ')}" fill="#b8731a" fill-opacity=".2"/>`;
+  s+=`<polyline fill="none" stroke="#3b6fc4" stroke-width="1.6" points="${hs.map((t,i)=>X(t).toFixed(1)+','+Y(S.serie.n[i]).toFixed(1)).join(' ')}"/>`;
+  s+=`<polyline fill="none" stroke="#b8731a" stroke-width="2.4" points="${hf.map((t,i)=>X(t).toFixed(1)+','+Y(S.pronostico.media[i]).toFixed(1)).join(' ')}"/>`;
+  hs.forEach((t,i)=>{s+=`<circle cx="${X(t).toFixed(1)}" cy="${Y(S.serie.n[i]).toFixed(1)}" r="4" fill="#3b6fc4" fill-opacity="0" data-tip="${esc(fmtF(S.serie.h[i])+'\n'+S.serie.n[i]+' noticias publicadas')}"/>`;});
+  hf.forEach((t,i)=>{s+=`<circle cx="${X(t).toFixed(1)}" cy="${Y(S.pronostico.media[i]).toFixed(1)}" r="4" fill="#b8731a" fill-opacity="0" data-tip="${esc(fmtF(S.pronostico.h[i])+'\npronóstico: '+nh(S.pronostico.media[i])+' noticias\nrango del 80%: '+nh(S.pronostico.bajo[i])+' a '+nh(S.pronostico.alto[i]))}"/>`;});
+  $('#sres').innerHTML=`<b>${P.n_noticias}</b> noticias en <b>${P.n_dias}</b> días completos (${esc(fmtD(P.inicio))} – ${esc(fmtD(P.fin))}) · promedio <b>${nh(P.promedio_hora)}</b> por hora · mejor modelo: <b>${esc(NOM_MOD[mej.id])}</b>`;
+  $('#ssvg').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Noticias por hora y pronóstico">${s}</svg><p><span class="badge" style="background:#3b6fc4">Noticias publicadas por hora</span> <span class="badge" style="background:#b8731a">Pronóstico próximas 24 h (${esc(NOM_MOD[S.pronostico.modelo])}, rango del 80%)</span></p>`;
+
+  /* gráfico 2: promedio por hora del día */
+  const pr=S.perfil,mx=Math.max(...pr.map(q=>q.promedio)),y2=Math.max(1,Math.ceil(mx*1.1)),bw=(W-L-Rr)/24,H2=200,ph=150;
+  let b='';
+  [0,1,2,3,4].forEach(k=>{const v=y2*k/4,y=14+ph-v/y2*ph;b+=`<line x1="${L}" x2="${W-Rr}" y1="${y}" y2="${y}" stroke="var(--bd)"/><text class="mut" x="${L-8}" y="${y+4}" text-anchor="end" font-size="11">${nh(v)}</text>`;});
+  pr.forEach(q=>{const hh=q.promedio/y2*ph,x=L+q.hora_dia*bw;
+    b+=`<rect x="${(x+2).toFixed(1)}" y="${(14+ph-hh).toFixed(1)}" width="${(bw-4).toFixed(1)}" height="${hh.toFixed(1)}" rx="2" fill="#3b6fc4" data-tip="${esc(String(q.hora_dia).padStart(2,'0')+':00 a '+String(q.hora_dia).padStart(2,'0')+':59\npromedio: '+nh(q.promedio)+' noticias')}"/>`;
+    if(q.hora_dia%2===0) b+=`<text class="mut" x="${(x+bw/2).toFixed(1)}" y="${14+ph+16}" text-anchor="middle" font-size="11">${String(q.hora_dia).padStart(2,'0')}h</text>`;});
+  $('#sper').innerHTML=`<svg viewBox="0 0 ${W} ${H2}" role="img" aria-label="Promedio de noticias por hora del día">${b}</svg>`;
+
+  /* gráfico 3: prueba de los modelos */
+  const tq=S.prueba.h.map(tms),ids=['hw','arima','lm','base'];
+  const ym=Math.max(4,Math.ceil(Math.max(...S.prueba.real,...ids.flatMap(k=>S.prueba[k]))*1.05/4)*4);
+  const X3=t=>L+(t-tq[0])/(tq[tq.length-1]-tq[0])*(W-L-Rr),Y3=v=>Tp+plotH-v/ym*plotH,st=(W-L-Rr)/tq.length;
+  let c=grilla(ym,L,W-Rr)+dias(S.prueba.h,X3,1);
+  ids.forEach(k=>{c+=`<polyline fill="none" stroke="${COL_MOD[k]}" stroke-width="2" stroke-opacity=".9" ${k==='base'?'stroke-dasharray="5 4"':''} points="${tq.map((t,i)=>X3(t).toFixed(1)+','+Y3(S.prueba[k][i]).toFixed(1)).join(' ')}"/>`;});
+  c+=`<polyline fill="none" stroke="var(--tx)" stroke-width="2.2" points="${tq.map((t,i)=>X3(t).toFixed(1)+','+Y3(S.prueba.real[i]).toFixed(1)).join(' ')}"/>`;
+  tq.forEach((t,i)=>{c+=`<rect x="${(X3(t)-st/2).toFixed(1)}" y="${Tp}" width="${st.toFixed(1)}" height="${plotH}" fill="#000" fill-opacity="0" data-tip="${esc(fmtF(S.prueba.h[i])+'\nreal: '+S.prueba.real[i]+'\n'+ids.map(k=>NOM_MOD[k].split(' (')[0]+': '+nh(S.prueba[k][i])).join('\n'))}"/>`;});
+  $('#spru').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Comparación de modelos en los días de prueba">${c}</svg><p><span class="badge" style="background:#475467">Real</span> ${ids.map(k=>`<span class="badge" style="background:${COL_MOD[k]}">${esc(NOM_MOD[k])}</span>`).join(' ')}</p>`;
+
+  /* tabla de métricas */
+  const orden=M.slice().sort((a,b)=>a.rmse-b.rmse);
+  const lectura=m=>m.id==='base'?'Referencia: si un modelo no le gana a esto, no aprendió nada':(base&&m.rmse<base.rmse?nh((1-m.rmse/base.rmse)*100)+'% menos error que la referencia':'No mejora a la referencia');
+  $('#smet').innerHTML=`<div class="tw"><table><thead><tr><th>Modelo</th><th>RMSE</th><th>MAE</th><th>Lectura</th></tr></thead><tbody>${orden.map(m=>`<tr><td><b>${esc(NOM_MOD[m.id])}</b>${m.id===mej.id?' <span class="badge" style="background:#2e7d4f">mejor</span>':''}</td><td>${fx(m.rmse)}</td><td>${fx(m.mae)}</td><td>${esc(lectura(m))}</td></tr>`).join('')}</tbody></table></div>`;
+  $('#sinfo').innerHTML=`<div class="note">Se usaron <b>${P.n_dias} días completos</b>: los modelos se entrenaron con los primeros ${P.n_dias-P.dias_prueba} días y se probaron con los últimos ${P.dias_prueba}. RMSE y MAE son el error promedio en noticias por hora (mientras más bajos, mejor). El pronóstico de las próximas 24 horas usa ${esc(NOM_MOD[S.pronostico.modelo])} y la banda naranja es su rango del 80%. Última actualización: ${esc(S.generado)}.</div><div class="note warn">Esta serie mide <b>cuándo publican los medios</b>, no cuántas noticias hay en Bolivia: solo entran las noticias que estaban en portada cuando corrió el programa y está limitada por la cantidad que se descarga por medio. Con pocos días de datos es una prueba piloto y mejora cada día que se actualiza el proyecto.</div>`;
+}
+
 /* ===== Bitácora y origen ===== */
 function renderBit(){
   const B=D.bit;
@@ -650,7 +725,7 @@ function renderBit(){
 }
 function renderOrigen(){
   $('#orbody').innerHTML=D.meta.medios.map(m=>`<tr><td>${badge(m.medio)}</td><td><a href="${esc(urlOk(m.url))}" target="_blank" rel="noopener">${esc(m.url)}</a></td><td>${esc(m.pausa)} s</td><td>${esc(m.condiciones)}</td></tr>`).join('');
-  $('#pasos').innerHTML=['Scraping (rvest)','Limpieza y raíces','TF-IDF','Grafos: similitud, agenda','Google Trends','JSON','Este dashboard'].map(t=>`<span>${t}</span>`).join('<i>→</i>');
+  $('#pasos').innerHTML=['Scraping (rvest)','Limpieza y raíces','TF-IDF','Grafos: similitud, agenda','Google Trends','Series de tiempo (Holt-Winters, ARIMA)','JSON','Este dashboard'].map(t=>`<span>${t}</span>`).join('<i>→</i>');
   $('#gen').textContent='Actualizado: '+D.meta.generado;
   $('#orfecha').textContent='Datos actualizados: '+D.meta.generado;
 }
@@ -692,22 +767,22 @@ window.addEventListener('hashchange',()=>tab(location.hash.slice(1)));
 
 /* ===== arranque y recarga de datos ===== */
 async function cargar(recarga){
-  const [noticias,hist,meta,agenda,red,tend,bit,indice]=await Promise.all(
-    ['noticias','historias','meta','agenda','red_fuentes','tendencias','bitacora','indice'].map(n=>getJSON(n,recarga)));
+  const [noticias,hist,meta,agenda,red,tend,bit,indice,ser]=await Promise.all(
+    ['noticias','historias','meta','agenda','red_fuentes','tendencias','bitacora','indice','series_tiempo'].map(n=>getJSON(n,recarga)));
   if(!noticias||!hist||!meta||!indice){
     if(recarga){$('#estado').textContent='No se pudieron recargar los datos.';return false;}
     $('#err').style.display='block';
     $('#err').innerHTML='No se pudieron cargar los datos. Si abriste el archivo con doble clic, ábrelo con un servidor local: en R ejecuta <code>servr::httd("docs")</code>. Si ya está publicado, revisa que exista la carpeta <code>docs/data</code>.';
     return false;
   }
-  Object.assign(D,{noticias,hist,meta,agenda,red,tend,bit,indice});
+  Object.assign(D,{noticias,hist,meta,agenda,red,tend,bit,indice,ser});
   MEDIOS=meta.por_medio.map(m=>m.medio).sort();activos=new Set(MEDIOS);histSel=null;
   prepararBusqueda();
   const ult=Math.max(...noticias.map(n=>tms(n.f)));
   const multi=hist.filter(h=>h.nm>=3).length;
   $('#kpis').innerHTML=[[meta.n_docs,'noticias analizadas'],[MEDIOS.length,'medios'],[meta.n_historias,'historias detectadas'],[multi,'cubiertas por 3+ medios'],[fmtD(ult),'última noticia']]
     .map(k=>`<div class="kpi"><b>${esc(k[0])}</b><span>${esc(k[1])}</span></div>`).join('');
-  renderAsistente();initGrafo();renderListaHistorias();renderMapa();renderAgenda();renderTend();renderBit();renderOrigen();
+  renderAsistente();initGrafo();renderListaHistorias();renderMapa();renderAgenda();renderTend();renderSeries();renderBit();renderOrigen();
   tab(location.hash.slice(1)||'asistente');
   return true;
 }

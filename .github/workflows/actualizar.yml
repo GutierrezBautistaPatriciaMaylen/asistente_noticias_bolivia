@@ -62,7 +62,7 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add docs/data bitacora
-          git diff --staged --quiet || (git commit -m "actualizar datos" && git pull --rebase && git push)
+          git diff --staged --quiet || (git commit -m "actualizar datos" && git pull --rebase --autostash && git push)
 
   desplegar:
     needs: actualizar

@@ -6,8 +6,8 @@ if (!exists("actualizar_datos")) actualizar_datos <- TRUE
 
 # 1. detectar cambios en los scripts (todos los archivos modificados en esta corrida comparten este motivo)
 registrar_cambios(
-  motivo = "Correcciones tras la primera corrida completa: se ampliaron las palabras vacías con verbos de reporte, días y meses (utils_texto.R); los temas de Google Trends ahora salen de las historias más cubiertas y la cobertura se mide como porcentaje diario en días con 15 o más noticias (08); la red de fuentes citadas tenía solo 4.8% de noticias con citas, por lo que se agregó una red de agenda medio seguidor -> medio líder con PageRank y HITS (07) y su exportación (10)",
-  efecto = "Los temas de tendencias dejan de ser palabras genéricas, la comparación con Trends deja de mezclarse con el volumen de recolección y se responde quién marca la agenda"
+  motivo = "Se agregó la serie de tiempo del ritmo de publicación (noticias por hora) con Holt-Winters, ARIMA, regresión lineal y un modelo base para la pestaña Series de tiempo del dashboard (11); main.R la ejecuta y registra",
+  efecto = "El dashboard muestra a qué hora publican los medios y un pronóstico de las próximas 24 horas que se actualiza con cada corrida"
 )
 
 if (actualizar_datos) {
@@ -70,6 +70,17 @@ registrar_corrida(
 # 8. exportar los datos para el dashboard
 source("R/09_exportar_json.R", encoding = "UTF-8")
 source("R/10_exportar_agenda.R", encoding = "UTF-8")
+
+# 8b. serie de tiempo: noticias por hora, modelos de pronóstico y su JSON para el dashboard
+source("R/11_series_tiempo.R", encoding = "UTF-8")
+nombre_modelo <- unname(c(hw = "Holt-Winters", arima = "ARIMA", lm = "regresión lineal",
+                          base = "modelo base")[mejor_modelo])
+if (is.na(nombre_modelo)) nombre_modelo <- "sin datos suficientes"
+registrar_corrida(
+  seccion = "Series de tiempo", archivo = "11_series_tiempo.R",
+  motivo = "Serie de noticias por hora con Holt-Winters, ARIMA, regresión lineal y un modelo base",
+  efecto = paste0(n_horas_serie, " horas analizadas; mejor modelo en la prueba: ", nombre_modelo)
+)
 registrar_corrida(
   seccion = "Exportación", archivo = "09_exportar_json.R",
   motivo = "Generación de los archivos JSON de docs/data",

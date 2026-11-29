@@ -189,6 +189,10 @@ footer{padding:14px 0 36px;color:var(--foot);font-size:.85rem;font-weight:600;bo
   </section>
 
   <section class="panel" id="series">
+    <div class="card" id="srango"><h3>Lapso a analizar</h3>
+      <p class="sub">Elige desde qué día hasta qué día se analiza la serie. Todos los gráficos de esta pestaña se recalculan con ese lapso.</p>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center"><label>Desde <input type="date" id="sdesde" style="padding:8px;border-radius:6px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)"></label><label>Hasta <input type="date" id="shasta" style="padding:8px;border-radius:6px;border:1px solid var(--bd);background:var(--bg);color:var(--tx)"></label><button class="btn" id="saplicar">Aplicar</button><button class="btn" id="s7">Últimos 7 días</button><button class="btn" id="stodo">Todo el periodo</button></div>
+      <p class="sub" id="srinfo"></p></div>
     <div class="card"><h2>Ritmo de publicación de los medios: serie de tiempo</h2>
       <p class="sub">Noticias publicadas por hora (hora de Bolivia) en el lapso analizado y pronóstico de las 24 horas siguientes al último día completo.</p>
       <p id="sres"></p><div id="ssvg"></div>
@@ -676,7 +680,7 @@ function renderTend(){
 const NOM_MOD={hw:'Holt-Winters',arima:'ARIMA',lm:'Regresión lineal',base:'Base (repetir el último día)'};
 const COL_MOD={hw:'#d97706',arima:'#2ca02c',lm:'#9467bd',base:'#7f7f7f'};
 function renderSeries(){
-  const S=D.ser,vacio=['#sres','#ssvg','#sper','#sfin','#scalor','#sacf','#sstl','#satip','#spru','#smet','#svida','#sinfo'];
+  const S=D.serVista||D.ser,vacio=['#sres','#ssvg','#sper','#sfin','#scalor','#sacf','#sstl','#satip','#spru','#smet','#svida','#sinfo'];
   if(!S||!S.ok){
     vacio.forEach(i=>$(i).innerHTML='');
     $('#ssvg').innerHTML='<p class="sub">'+esc(S&&S.motivo?S.motivo:'La serie de tiempo no está disponible en esta actualización')+'.</p>';
@@ -716,7 +720,7 @@ function renderSeries(){
   $('#sper').innerHTML=`<svg viewBox="0 0 ${W} ${H2}" role="img" aria-label="Promedio de noticias por hora del día">${b}</svg>`;
 
   /* gráfico 3: prueba de los modelos */
-  const tq=S.prueba.h.map(tms),ids=['hw','arima','lm','base'];
+  const tq=S.prueba.h.map(tms),ids=['hw','arima','lm','base'].filter(k=>S.prueba[k]);
   const ym=Math.max(4,Math.ceil(Math.max(...S.prueba.real,...ids.flatMap(k=>S.prueba[k]))*1.05/4)*4);
   const X3=t=>L+(t-tq[0])/(tq[tq.length-1]-tq[0])*(W-L-Rr),Y3=v=>Tp+plotH-v/ym*plotH,st=(W-L-Rr)/tq.length;
   let c=grilla(ym,L,W-Rr)+dias(S.prueba.h,X3,1);
@@ -844,6 +848,97 @@ $('#mlab').onchange=renderMapa;
 $('#ftipo').onchange=renderBit;
 window.addEventListener('hashchange',()=>tab(location.hash.slice(1)));
 
+/* ===== Serie de tiempo en el navegador: se recalcula con el lapso que elijas ===== */
+const MIN_DIAS_SERIE=7;
+const isoBO=ms=>new Date(ms-4*36e5).toISOString().slice(0,19)+'-04:00';       // Bolivia es UTC-4 todo el año
+function leerCSVSerie(txt){
+  const L=txt.trim().split(/\r?\n/),cab=L[0].split(',').map(s=>s.replace(/"/g,'')),medios=cab.slice(2),h=[],tot=[],pm=medios.map(()=>[]);
+  L.slice(1).forEach(l=>{const c=l.split(',');h.push(c[0].replace(/"/g,''));tot.push(+c[1]);medios.forEach((m,j)=>pm[j].push(+c[2+j]));});
+  return {h,tot,medios,pm};
+}
+function hwAditivo(x,a,b,g){            // Holt-Winters aditivo, ciclo de 24 horas
+  const m=24,n=x.length,med=k=>{let s=0;for(let i=0;i<m;i++) s+=x[k*m+i];return s/m;};
+  let l=med(0),tr=(med(1)-med(0))/m;const s=Array.from({length:m},(_,i)=>x[i]-l),errs=[];let sse=0;
+  for(let t=m;t<n;t++){const p=l+tr+s[t%m],e=x[t]-p;errs.push(e);sse+=e*e;
+    const l2=a*(x[t]-s[t%m])+(1-a)*(l+tr);tr=b*(l2-l)+(1-b)*tr;s[t%m]=g*(x[t]-l2)+(1-g)*s[t%m];l=l2;}
+  return {sse,l,tr,s,errs,n,pred:k=>Math.max(0,l+k*tr+s[(n+k-1)%m])};
+}
+function ajustarHW(x){let mejor=null;
+  [0.05,0.15,0.3,0.5,0.7].forEach(a=>[0.001,0.01,0.05,0.15].forEach(b=>[0.05,0.15,0.3,0.5].forEach(g=>{const f=hwAditivo(x,a,b,g);if(!mejor||f.sse<mejor.sse) mejor=f;})));
+  return mejor;
+}
+function calcularSerie(C,desde,hasta,noticias){
+  const gen=new Date().toLocaleString('es-BO',{timeZone:'America/La_Paz'}),r2=v=>Math.round(v*100)/100;
+  const i0=C.h.findIndex(x=>x.slice(0,10)>=desde);let i1=-1;C.h.forEach((x,i)=>{if(x.slice(0,10)<=hasta) i1=i;});
+  if(i0<0||i1<i0) return {ok:false,generado:gen,motivo:'No hay datos en ese lapso'};
+  const n=i1-i0+1,nd=Math.round(n/24);
+  if(nd<MIN_DIAS_SERIE) return {ok:false,generado:gen,motivo:'Elige al menos '+MIN_DIAS_SERIE+' días completos para ajustar los modelos (elegiste '+nd+')'};
+  const hh=C.h.slice(i0,i1+1),x=C.tot.slice(i0,i1+1),H=hh.map(s=>s.replace(' ','T')+'-04:00'),T=H.map(tms);
+  const prom=a=>a.reduce((p,q)=>p+q,0)/a.length;
+  /* modelos: se entrenan con el lapso menos los últimos días, que se reservan para probar */
+  const np=Math.min(4,Math.floor(nd/3)),ntr=n-np*24,tr=x.slice(0,ntr),te=x.slice(ntr),hw=ajustarHW(tr);
+  const hwP=te.map((_,i)=>hw.pred(i+1)),tt=tr.map((_,i)=>i),mt=prom(tt),my=prom(tr);
+  const bl=tt.reduce((p,t,i)=>p+(t-mt)*(tr[i]-my),0)/tt.reduce((p,t)=>p+(t-mt)**2,0),b0=my-bl*mt;
+  const lmP=te.map((_,i)=>Math.max(0,b0+bl*(ntr+i))),baseP=te.map((_,i)=>tr[ntr-24+(i%24)]);
+  const met=(id,p)=>({id,rmse:r2(Math.sqrt(prom(te.map((v,i)=>(v-p[i])**2)))),mae:r2(prom(te.map((v,i)=>Math.abs(v-p[i]))))});
+  /* pronóstico de las 24 horas siguientes con Holt-Winters sobre todo el lapso */
+  const hwF=ajustarHW(x),sd=Math.sqrt(prom(hwF.errs.map(e=>e*e))),fT=Array.from({length:24},(_,k)=>T[n-1]+36e5*(k+1));
+  const media=fT.map((_,k)=>hwF.pred(k+1)),ban=fT.map((_,k)=>1.2816*sd*Math.sqrt(1+(k+1)/24));
+  const real=fT.map((_,k)=>(i1+1+k<C.tot.length)?C.tot[i1+1+k]:null);
+  /* ritmo por hora del día, mapa de calor por medio y fin de semana */
+  const hd=hh.map(s=>+s.slice(11,13)),cnt=new Array(24).fill(0),sm=new Array(24).fill(0),smm=C.medios.map(()=>new Array(24).fill(0));
+  let sf=0,nf=0,sh=0,nhb=0;
+  hd.forEach((q,i)=>{cnt[q]++;sm[q]+=x[i];C.medios.forEach((_,j)=>{smm[j][q]+=C.pm[j][i0+i];});
+    const d=new Date(+hh[i].slice(0,4),+hh[i].slice(5,7)-1,+hh[i].slice(8,10)).getDay();if(d===0||d===6){sf+=x[i];nf++;}else{sh+=x[i];nhb++;}});
+  /* autocorrelación de 1 a 72 horas */
+  const mu=prom(x),c0=x.reduce((p,v)=>p+(v-mu)**2,0),ml=Math.min(72,n-2),ac=[];
+  for(let k=1;k<=ml;k++){let s=0;for(let t=0;t+k<n;t++) s+=(x[t]-mu)*(x[t+k]-mu);ac.push(r2(c0>0?s/c0:0));}
+  /* descomposición clásica: tendencia (media móvil de 24 h), ciclo diario y residuo */
+  const tre=new Array(n).fill(null);
+  for(let t=12;t<n-12;t++){let s=0.5*x[t-12]+0.5*x[t+12];for(let j=-11;j<=11;j++) s+=x[t+j];tre[t]=s/24;}
+  const pv=tre.findIndex(v=>v!=null);let uv=pv;tre.forEach((v,i)=>{if(v!=null) uv=i;});
+  for(let t=0;t<n;t++){if(t<pv) tre[t]=tre[pv];else if(t>uv) tre[t]=tre[uv];}
+  const sa=new Array(24).fill(0),sc=new Array(24).fill(0);x.forEach((v,t)=>{sa[t%24]+=v-tre[t];sc[t%24]++;});
+  const sea0=sa.map((v,i)=>v/sc[i]),ms=prom(sea0),sea=sea0.map(v=>v-ms),res=x.map((v,t)=>v-tre[t]-sea[t%24]);
+  /* horas atípicas con sus titulares */
+  const sdr=Math.sqrt(prom(res.map(v=>v*v))),cut=2.5*sdr,porHora=new Map();
+  (noticias||[]).forEach(q=>{if(!q.f) return;const k=Math.floor(tms(q.f)/36e5);if(!porHora.has(k)) porHora.set(k,[]);porHora.get(k).push({m:q.m,t:q.t});});
+  const atip=res.map((v,i)=>({v,i})).filter(o=>o.v>cut).sort((a,b)=>b.v-a.v).slice(0,8)
+    .map(o=>({h:H[o.i],n:x[o.i],esperado:r2(Math.max(0,tre[o.i]+sea[o.i%24])),titulares:(porHora.get(Math.floor(T[o.i]/36e5))||[]).slice(0,3)}));
+  const completo=hh[0].slice(0,10)===C.h[0].slice(0,10)&&hh[n-1].slice(0,10)===C.h[C.h.length-1].slice(0,10);
+  return {ok:true,generado:gen,
+    periodo:{inicio:H[0],fin:H[n-1],n_horas:n,n_dias:nd,dias_prueba:np,n_noticias:x.reduce((p,v)=>p+v,0),promedio_hora:r2(mu),modo:completo?'completo':'manual',
+      aviso:'Aquí se usan Holt-Winters, regresión lineal y la descomposición clásica; ARIMA y STL solo se calculan en R'},
+    serie:{h:H,n:x},perfil:sm.map((v,q)=>({hora_dia:q,promedio:r2(cnt[q]?v/cnt[q]:0)})),
+    prueba:{h:H.slice(ntr),real:te,hw:hwP.map(r2),lm:lmP.map(r2),base:baseP},
+    metricas:[met('hw',hwP),met('lm',lmP),met('base',baseP)],
+    pronostico:{modelo:'hw',h:fT.map(isoBO),media:media.map(r2),bajo:media.map((v,k)=>r2(Math.max(0,v-ban[k]))),alto:media.map((v,k)=>r2(v+ban[k])),real},
+    mapa_calor:{medios:C.medios,valores:smm.map(a=>a.map((v,q)=>r2(cnt[q]?v/cnt[q]:0)))},
+    autocorrelacion:{valores:ac,limite:r2(1.96/Math.sqrt(n))},
+    descomposicion:{tendencia:tre.map(v=>Math.round(v*1000)/1000),ciclo:res.map((_,t)=>Math.round(sea[t%24]*1000)/1000),residuo:res.map(v=>Math.round(v*1000)/1000)},
+    atipicas:atip,fin_semana:{habil:r2(nhb?sh/nhb:0),finde:nf?r2(sf/nf):null}};
+}
+async function prepararSerie(){
+  try{const r=await fetch('data/serie_por_hora.csv?t='+Date.now(),{cache:'no-store'});if(!r.ok) throw new Error(r.status);D.csv=leerCSVSerie(await r.text());}
+  catch(e){console.warn('No se pudo cargar serie_por_hora.csv',e);D.csv=null;D.serVista=null;return;}
+  const mn=D.csv.h[0].slice(0,10),mx=D.csv.h[D.csv.h.length-1].slice(0,10),a=$('#sdesde'),b=$('#shasta');
+  a.min=b.min=mn;a.max=b.max=mx;
+  if(!a.value||a.value<mn||a.value>mx) a.value=mn;
+  if(!b.value||b.value<mn||b.value>mx) b.value=mx;
+  aplicarRango(false);
+}
+function aplicarRango(dibujar=true){
+  if(!D.csv) return;
+  const a=$('#sdesde').value,b=$('#shasta').value;
+  if(a>b){$('#srinfo').textContent='La fecha inicial no puede ser posterior a la final.';return;}
+  D.serVista=calcularSerie(D.csv,a,b,D.noticias);
+  $('#srinfo').textContent='Datos completos disponibles: del '+D.csv.h[0].slice(0,10)+' al '+D.csv.h[D.csv.h.length-1].slice(0,10)+'. Los gráficos de esta pestaña usan solo el lapso elegido.';
+  if(dibujar) renderSeries();
+}
+$('#saplicar').onclick=()=>aplicarRango();
+$('#stodo').onclick=()=>{if(!D.csv) return;$('#sdesde').value=D.csv.h[0].slice(0,10);$('#shasta').value=D.csv.h[D.csv.h.length-1].slice(0,10);aplicarRango();};
+$('#s7').onclick=()=>{if(!D.csv) return;const u=D.csv.h[D.csv.h.length-1].slice(0,10),d=new Date(u+'T12:00:00');d.setDate(d.getDate()-6);const s=d.toISOString().slice(0,10),mn=D.csv.h[0].slice(0,10);$('#sdesde').value=s<mn?mn:s;$('#shasta').value=u;aplicarRango();};
+
 /* ===== arranque y recarga de datos ===== */
 async function cargar(recarga){
   const [noticias,hist,meta,agenda,red,tend,bit,indice,ser]=await Promise.all(
@@ -857,6 +952,7 @@ async function cargar(recarga){
   Object.assign(D,{noticias,hist,meta,agenda,red,tend,bit,indice,ser});
   MEDIOS=meta.por_medio.map(m=>m.medio).sort();activos=new Set(MEDIOS);histSel=null;
   prepararBusqueda();
+  await prepararSerie();
   const ult=Math.max(...noticias.map(n=>tms(n.f)));
   const multi=hist.filter(h=>h.nm>=3).length;
   $('#kpis').innerHTML=[[meta.n_docs,'noticias analizadas'],[MEDIOS.length,'medios'],[meta.n_historias,'historias detectadas'],[multi,'cubiertas por 3+ medios'],[fmtD(ult),'última noticia']]

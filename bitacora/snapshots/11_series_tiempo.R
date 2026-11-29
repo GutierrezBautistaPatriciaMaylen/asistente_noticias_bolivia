@@ -93,13 +93,24 @@ serie_web <- tryCatch({
     fc <- forecast(ajuste, h = horas_pronostico, level = 80)
     horas_fc <- seq(fin + 3600, by = "hour", length.out = horas_pronostico)
 
+    # Titulo: descomposicion STL (la funcion vista en clase) sobre la serie completa
+    descomp <- tryCatch({
+      comp <- stl(serie_ts, s.window = "periodic")$time.series
+      list(tendencia = I(round(as.numeric(comp[, "trend"]), 3)),
+           ciclo     = I(round(as.numeric(comp[, "seasonal"]), 3)),
+           residuo   = I(round(as.numeric(comp[, "remainder"]), 3)))
+    }, error = function(e) {
+      message("STL: no se pudo calcular (", conditionMessage(e), ")")
+      NULL
+    })
+
     # Titulo: promedio por hora del dia
     perfil <- datos %>%
       mutate(hora_dia = hour(hora)) %>%
       group_by(hora_dia) %>%
       summarise(promedio = round(mean(noticias), 2), .groups = "drop")
 
-    list(
+    resultado <- list(
       ok = TRUE,
       generado = format(Sys.time(), "%d/%m/%Y %H:%M", tz = ZONA),
       periodo = list(inicio = iso(inicio), fin = iso(fin), n_horas = nrow(datos),
@@ -119,6 +130,8 @@ serie_web <- tryCatch({
                         bajo = I(round(positivo(fc$lower[, 1]), 2)),
                         alto = I(round(positivo(fc$upper[, 1]), 2)))
     )
+    if (!is.null(descomp)) resultado$descomposicion <- descomp
+    resultado
   }
 }, error = function(e) {
   message("Series de tiempo: no se pudo calcular (", conditionMessage(e), ")")

@@ -26,7 +26,22 @@ mejor_modelo  <- "ninguno"
 
 serie_web <- tryCatch({
   # Titulo: dias completos disponibles (el dia de hoy queda fuera porque esta incompleto)
-  fechas <- with_tz(docs$fecha_hora[!is.na(docs$fecha_hora)], ZONA)
+  # Titulo: base liviana de horas de publicacion (solo medio, hora y titular; sin texto)
+  # Se guarda en el repositorio para que la serie no dependa de la cache de GitHub Actions
+  archivo_horas <- "docs/data/horas_publicacion.csv"
+  horas_nuevas <- tibble::tibble(medio = as.character(docs$medio),
+                                 fecha_hora = format(with_tz(docs$fecha_hora, ZONA), "%Y-%m-%d %H:%M:%S"),
+                                 titulo = as.character(docs$titulo)) %>%
+    filter(!is.na(fecha_hora), !is.na(titulo))
+  horas_previas <- if (file.exists(archivo_horas)) {
+    readr::read_csv(archivo_horas, col_types = readr::cols(.default = "c"), show_col_types = FALSE)
+  } else NULL
+  horas_todas <- bind_rows(horas_nuevas, horas_previas) %>%
+    distinct(medio, titulo, .keep_all = TRUE) %>%
+    arrange(fecha_hora)
+  dir.create("docs/data", showWarnings = FALSE, recursive = TRUE)
+  readr::write_csv(horas_todas, archivo_horas)
+  fechas <- ymd_hms(horas_todas$fecha_hora, tz = ZONA)
   ultimo_dia <- min(hoy_serie - 1, as.Date(max(fechas), tz = ZONA) - 1)
   primer_dia <- max(fecha_inicio_completa, ultimo_dia - dias_max + 1)
   n_dias <- as.integer(ultimo_dia - primer_dia) + 1

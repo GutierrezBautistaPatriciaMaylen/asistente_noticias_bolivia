@@ -62,6 +62,11 @@ serie_web <- tryCatch({
       mutate(noticias = ifelse(is.na(n), 0, n))
     n_horas_serie <<- nrow(datos)
 
+    # Titulo: la serie por hora en CSV (dataset de la serie de tiempo, para el informe y la entrega)
+    readr::write_csv(
+      datos %>% transmute(hora = format(hora, "%Y-%m-%d %H:%M:%S"), noticias = as.integer(noticias)),
+      "docs/data/serie_por_hora.csv")
+
     serie_ts <- ts(datos$noticias, frequency = 24)
     n_prueba <- dias_prueba * 24
     n_train  <- nrow(datos) - n_prueba

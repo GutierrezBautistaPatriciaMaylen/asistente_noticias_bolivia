@@ -190,23 +190,35 @@ footer{padding:14px 0 36px;color:var(--foot);font-size:.85rem;font-weight:600;bo
 
   <section class="panel" id="series">
     <div class="card"><h2>Ritmo de publicación de los medios: serie de tiempo</h2>
-      <p class="sub">Noticias publicadas por hora (hora de Bolivia) en los últimos días completos y pronóstico de las próximas 24 horas.</p>
+      <p class="sub">Noticias publicadas por hora (hora de Bolivia) en el lapso analizado y pronóstico de las 24 horas siguientes al último día completo.</p>
       <p id="sres"></p><div id="ssvg"></div>
     </div>
     <div class="card"><h3>¿A qué hora publican?</h3>
       <p class="sub">Promedio de noticias por hora del día. Es el patrón que se repite cada día y el que aprenden los modelos.</p>
-      <div id="sper"></div>
+      <div id="sper"></div><p class="sub" id="sfin"></p>
+    </div>
+    <div class="card"><h3>¿Quién publica a qué hora?</h3>
+      <p class="sub">Promedio de noticias por hora del día de cada medio. Más oscuro significa que publica más en esa hora.</p>
+      <div id="scalor"></div>
+    </div>
+    <div class="card"><h3>¿El patrón se repite cada día?</h3>
+      <p class="sub">Autocorrelación: compara la serie consigo misma desplazada 1, 2, 3… horas. Si hay picos en 24, 48 y 72 horas, el ritmo se repite cada día. Las barras que pasan las líneas punteadas son significativas.</p>
+      <div id="sacf"></div>
+    </div>
+    <div class="card"><h3>Tendencia y horas atípicas</h3>
+      <p class="sub">La descomposición separa la serie en tendencia (cómo sube o baja el nivel general), el ciclo diario y el residuo (lo que el ciclo no explica). Los residuos muy altos son horas con muchas más noticias de lo esperado.</p>
+      <div id="sstl"></div><div id="satip"></div>
     </div>
     <div class="card"><h3>¿Qué modelo pronostica mejor?</h3>
       <p class="sub">Cada modelo se prueba con los últimos días, que no vio al entrenarse.</p>
       <div id="spru"></div><div id="smet"></div>
     </div>
+    <div class="card"><h3>¿Cuánto dura una historia?</h3>
+      <p class="sub">Cuándo llegan las noticias de seguimiento de una historia (varios medios, 3 o más noticias), contadas desde su primera noticia. Se calcula con todas las historias del radar.</p>
+      <div id="svida"></div>
+    </div>
     <div id="sinfo"></div>
-  <div class="card"><h3>Autocorrelación de la serie</h3><div id="sacf"></div></div>
-<div class="card"><h3>Descomposición de la serie</h3><div id="sdes"></div><div id="satip"></div></div>
-<div class="card"><h3>Mapa de calor: día de la semana y hora</h3><div id="sheat"></div></div>
-<div class="card"><h3>Ritmo de publicación de cada medio</h3><div id="smed"></div></div>
-</section>
+  </section>
 
   <section class="panel" id="bitacora">
     <div class="card"><h2>Bitácora automática del proyecto</h2>
@@ -663,86 +675,8 @@ function renderTend(){
 /* ===== Series de tiempo ===== */
 const NOM_MOD={hw:'Holt-Winters',arima:'ARIMA',lm:'Regresión lineal',base:'Base (repetir el último día)'};
 const COL_MOD={hw:'#d97706',arima:'#2ca02c',lm:'#9467bd',base:'#7f7f7f'};
-/* ===== Series de tiempo: análisis adicional (solo esta pestaña) ===== */
-const DIAS_S=['Lun','Mar','Mié','Jue','Vie','Sáb','Dom'],AZ='#3b6fc4',OC='#b8731a';
-function csvFilas(t){const o=[];let r=[],f='',q=false;for(let i=0;i<t.length;i++){const c=t[i];
-  if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++;}else q=false;}else f+=c;}
-  else if(c==='"')q=true;else if(c===','){r.push(f);f='';}
-  else if(c==='\n'||c==='\r'){if(c==='\r'&&t[i+1]==='\n')i++;r.push(f);f='';if(r.length>1)o.push(r);r=[];}else f+=c;}
-  if(f||r.length){r.push(f);o.push(r);}return o;}
-async function cargarHoras(){try{const r=await fetch('data/horas_publicacion.csv?v='+Date.now());if(!r.ok)return null;
-  const f=csvFilas(await r.text());f.shift();return f.map(x=>({m:x[0],f:x[1],t:x[2]||''}));}catch(e){return null;}}
-async function renderSeriesExtra(){
-  const S=D.ser,ids=['#sacf','#sdes','#satip','#sheat','#smed'];
-  if(!S||!S.ok){ids.forEach(i=>{$(i).innerHTML='';});return;}
-  const P=S.periodo,x=S.serie.n,hs=S.serie.h,N=x.length,W=900,L=44,Rr=16,pw=W-L-Rr;
-  const hr=await cargarHoras();
-  /* 1. autocorrelación */
-  const mu=x.reduce((a,b)=>a+b,0)/N,den=x.reduce((a,b)=>a+(b-mu)*(b-mu),0)||1;
-  const K=Math.min(72,N-2),ac=Array.from({length:K},(_,i)=>{let s=0;for(let t=0;t+i+1<N;t++)s+=(x[t]-mu)*(x[t+i+1]-mu);return s/den;});
-  const ci=1.96/Math.sqrt(N),a0=Math.min(-.3,...ac),Ya=v=>14+130*(1-(v-a0)/(1-a0)),bw=pw/K;
-  let s1=`<line x1="${L}" x2="${W-Rr}" y1="${Ya(0)}" y2="${Ya(0)}" stroke="var(--bd)"/>`;
-  [ci,-ci].forEach(v=>{s1+=`<line x1="${L}" x2="${W-Rr}" y1="${Ya(v).toFixed(1)}" y2="${Ya(v).toFixed(1)}" stroke="${OC}" stroke-dasharray="4 4" opacity=".7"/>`;});
-  ac.forEach((v,i)=>{const k=i+1,y=Ya(v),y0=Ya(0);
-    s1+=`<rect x="${(L+i*bw+1).toFixed(1)}" y="${Math.min(y,y0).toFixed(1)}" width="${(bw-2).toFixed(1)}" height="${Math.max(1,Math.abs(y-y0)).toFixed(1)}" fill="${k%24===0?OC:AZ}" data-tip="${esc('Desfase de '+k+' h\nautocorrelación '+v.toFixed(2))}"/>`;
-    if(k%12===0)s1+=`<text class="mut" x="${(L+i*bw+bw/2).toFixed(1)}" y="172" text-anchor="middle" font-size="11">${k} h</text>`;});
-  ['0','0.5','1'].forEach(v=>{s1+=`<text class="mut" x="${L-8}" y="${(Ya(+v)+4).toFixed(1)}" text-anchor="end" font-size="11">${v}</text>`;});
-  $('#sacf').innerHTML=`<svg viewBox="0 0 ${W} 182" role="img" aria-label="Autocorrelación de la serie">${s1}</svg><p class="sub">Cada barra mide cuánto se parece la serie a sí misma desplazada ese número de horas. Las barras naranjas son múltiplos de 24 h y las líneas punteadas marcan el límite de significancia (±1,96/√n).${K>=24?` A 24 horas la autocorrelación es <b>${ac[23].toFixed(2)}</b>: lo que se publica hoy a una hora se parece a lo publicado ayer a esa hora, y eso justifica usar un ciclo de 24 horas en los modelos.`:''}</p>`;
-  /* 2. descomposición: STL calculada en R (si está en el JSON); si no, aproximación con media móvil */
-  const DS=S.descomposicion,usaSTL=!!(DS&&DS.tendencia&&DS.ciclo&&DS.residuo&&DS.tendencia.length===N);
-  let T,CI,R;
-  if(usaSTL){T=DS.tendencia;CI=DS.ciclo;R=DS.residuo;}
-  else{
-    T=new Array(N).fill(null);
-    for(let t=12;t<N-12;t++){let s=.5*(x[t-12]+x[t+12]);for(let j=-11;j<=11;j++)s+=x[t+j];T[t]=s/24;}
-    const sa=new Array(24).fill(0),sc=new Array(24).fill(0);
-    for(let t=0;t<N;t++)if(T[t]!==null){sa[t%24]+=x[t]-T[t];sc[t%24]++;}
-    const sm=sa.map((v,i)=>sc[i]?v/sc[i]:0),smu=sm.reduce((a,b)=>a+b,0)/24;
-    CI=x.map((_,t)=>sm[t%24]-smu);R=x.map((v,t)=>T[t]===null?null:v-T[t]-CI[t]);
-  }
-  const rv=R.filter(v=>v!==null),rs=Math.sqrt(rv.reduce((a,b)=>a+b*b,0)/Math.max(1,rv.length-1)),lim=2.5*rs;
-  const px=t=>L+t/(N-1)*pw,TH=100,G=34,H3=3*TH+2*G+30,top=[16,16+TH+G,16+2*(TH+G)];
-  const pan=(vals,tp,lab,fn)=>{const v=vals.filter(q=>q!==null),lo=Math.min(...v),hi=Math.max(...v),pd=(hi-lo)*.1||1,A=lo-pd,B=hi+pd,Yv=q=>tp+TH-(q-A)/(B-A)*TH;
-    return `<text class="mut" x="${L}" y="${tp-5}" font-size="11">${lab}</text><rect x="${L}" y="${tp}" width="${pw}" height="${TH}" fill="none" stroke="var(--bd)"/><text class="mut" x="${L-6}" y="${tp+10}" text-anchor="end" font-size="10">${nh(B)}</text><text class="mut" x="${L-6}" y="${tp+TH}" text-anchor="end" font-size="10">${nh(A)}</text>`+fn(Yv);};
-  const lin=(vals,Yv,c)=>`<polyline fill="none" stroke="${c}" stroke-width="1.6" points="${vals.map((q,t)=>q===null?'':px(t).toFixed(1)+','+Yv(q).toFixed(1)).filter(Boolean).join(' ')}"/>`;
-  const atip=[];R.forEach((v,t)=>{if(v!==null&&Math.abs(v)>lim)atip.push(t);});
-  let s2=pan(T,top[0],usaSTL?'Tendencia (STL)':'Tendencia (media móvil de 24 horas)',Yv=>lin(T,Yv,AZ))
-    +pan(CI,top[1],usaSTL?'Componente estacional diario (STL)':'Componente diario (patrón que se repite cada 24 horas)',Yv=>lin(CI,Yv,'#2e7d4f'))
-    +pan(R,top[2],'Residuo (lo que no explican la tendencia ni el ciclo diario)',Yv=>{
-      let g=`<line x1="${L}" x2="${W-Rr}" y1="${Yv(0).toFixed(1)}" y2="${Yv(0).toFixed(1)}" stroke="var(--bd)"/>`;
-      [lim,-lim].forEach(v=>{g+=`<line x1="${L}" x2="${W-Rr}" y1="${Yv(v).toFixed(1)}" y2="${Yv(v).toFixed(1)}" stroke="${OC}" stroke-dasharray="4 4" opacity=".7"/>`;});
-      R.forEach((v,t)=>{if(v===null)return;const a=Math.abs(v)>lim;g+=`<rect x="${(px(t)-pw/N/2).toFixed(1)}" y="${Math.min(Yv(v),Yv(0)).toFixed(1)}" width="${Math.max(1.2,pw/N).toFixed(1)}" height="${Math.max(.8,Math.abs(Yv(v)-Yv(0))).toFixed(1)}" fill="${a?OC:'#9aa7b8'}"${a?` data-tip="${esc(fmtF(hs[t])+'\nreal: '+x[t]+' · esperado: '+nh(T[t]+CI[t]))}"`:''}/>`;});return g;});
-  const paso=Math.max(1,Math.ceil(P.n_dias/9));let kk=0;
-  hs.forEach((h,t)=>{if(h.slice(11,13)==='00'&&kk++%paso===0)s2+=`<text class="mut" x="${px(t).toFixed(1)}" y="${top[2]+TH+16}" text-anchor="middle" font-size="11">${esc(fmtD(h))}</text>`;});
-  $('#sdes').innerHTML=`<svg viewBox="0 0 ${W} ${H3}" role="img" aria-label="Descomposición de la serie">${s2}</svg><p class="sub">${usaSTL?'Descomposición STL (stl() de R con s.window = "periodic")':'Descomposición aproximada con media móvil de 24 horas (se reemplaza por la STL de R en la próxima actualización)'}: serie = tendencia + ciclo diario + residuo. Se marcan en naranja las horas cuyo residuo supera 2,5 desviaciones estándar (±${nh(lim)} noticias): son horas con muchas más o muchas menos noticias de lo que el patrón diario predice.</p>`;
-  /* 3. horas atípicas y qué se publicó */
-  const top6=atip.slice().sort((a,b)=>Math.abs(R[b])-Math.abs(R[a])).slice(0,6);
-  $('#satip').innerHTML=top6.length?`<h3 style="margin:14px 0 4px">Horas más atípicas</h3>`+top6.map(t=>{
-    const clave=hs[t].slice(0,10)+' '+hs[t].slice(11,13),ts=(hr||[]).filter(q=>q.f.slice(0,13)===clave).slice(0,3);
-    return `<div style="padding:8px 0;border-top:1px solid var(--bd)"><b>${esc(fmtF(hs[t]))}</b> · ${x[t]} noticias (esperadas ≈ ${nh(T[t]+CI[t])}) · <span class="mut">${R[t]>0?'más de lo habitual':'menos de lo habitual'}</span>${ts.map(q=>`<div class="mut" style="margin-top:3px">${badge(q.m)} ${esc(q.t)}</div>`).join('')}</div>`;}).join(''):'<p class="sub">Ninguna hora supera el umbral en este periodo.</p>';
-  /* 4. mapa de calor día de la semana x hora */
-  const g=Array.from({length:7},()=>Array(24).fill(0)),c=Array.from({length:7},()=>Array(24).fill(0));
-  hs.forEach((h,t)=>{const w=(new Date(Date.UTC(+h.slice(0,4),+h.slice(5,7)-1,+h.slice(8,10))).getUTCDay()+6)%7,k=+h.slice(11,13);g[w][k]+=x[t];c[w][k]++;});
-  const av=g.map((r,i)=>r.map((v,j)=>c[i][j]?v/c[i][j]:null)),mx=Math.max(1,...av.flat().filter(v=>v!==null)),cw=pw/24,ch=26;
-  let s4='';
-  av.forEach((r,i)=>{s4+=`<text class="mut" x="${L-8}" y="${(8+i*(ch+2)+ch/2+4).toFixed(1)}" text-anchor="end" font-size="11">${DIAS_S[i]}</text>`;
-    r.forEach((v,j)=>{if(v===null)return;s4+=`<rect x="${(L+j*cw+1).toFixed(1)}" y="${8+i*(ch+2)}" width="${(cw-2).toFixed(1)}" height="${ch}" rx="2" fill="${AZ}" fill-opacity="${(.06+.94*v/mx).toFixed(2)}" data-tip="${esc(DIAS_S[i]+' '+String(j).padStart(2,'0')+':00\npromedio '+nh(v)+' noticias ('+c[i][j]+' días)')}"/>`;});});
-  for(let j=0;j<24;j+=3)s4+=`<text class="mut" x="${(L+j*cw+cw/2).toFixed(1)}" y="${8+7*(ch+2)+14}" text-anchor="middle" font-size="11">${String(j).padStart(2,'0')} h</text>`;
-  $('#sheat').innerHTML=`<svg viewBox="0 0 ${W} ${8+7*(ch+2)+22}" role="img" aria-label="Mapa de calor por día y hora">${s4}</svg><p class="sub">Promedio de noticias por hora según el día de la semana. Con pocos días de datos, cada celda promedia entre 2 y 4 observaciones, así que es una referencia y no una regla.</p>`;
-  /* 5. ritmo de cada medio */
-  if(!hr){$('#smed').innerHTML='<p class="sub">No se pudo leer el archivo de horas de publicación (data/horas_publicacion.csv).</p>';return;}
-  const d0=P.inicio.slice(0,10),d1=P.fin.slice(0,10),fil=hr.filter(q=>q.f.slice(0,10)>=d0&&q.f.slice(0,10)<=d1);
-  const meds=[...new Set(fil.map(q=>q.m))].sort(),cn={};meds.forEach(m=>{cn[m]=Array(24).fill(0);});
-  fil.forEach(q=>{cn[q.m][+q.f.slice(11,13)]++;});
-  const gmax=Math.max(1,...meds.flatMap(m=>cn[m]))/P.n_dias;
-  const noche=m=>{const t=cn[m].reduce((a,b)=>a+b,0)||1;return(cn[m].slice(22).concat(cn[m].slice(0,6))).reduce((a,b)=>a+b,0)/t;};
-  const mn=meds.slice().sort((a,b)=>noche(b)-noche(a))[0];
-  $('#smed').innerHTML=`<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(270px,1fr));gap:12px">`+meds.map(m=>{
-    const v=cn[m].map(q=>q/P.n_dias),tot=cn[m].reduce((a,b)=>a+b,0),pico=v.indexOf(Math.max(...v)),b=240/24;
-    return `<div><div>${badge(m)} <span class="mut">${tot} noticias · pico a las ${String(pico).padStart(2,'0')}:00</span></div><svg viewBox="0 0 250 84">${v.map((q,j)=>`<rect x="${(5+j*b+1).toFixed(1)}" y="${(70-q/gmax*62).toFixed(1)}" width="${(b-2).toFixed(1)}" height="${Math.max(.5,q/gmax*62).toFixed(1)}" fill="${color(m)}" data-tip="${esc(m+' · '+String(j).padStart(2,'0')+':00\npromedio '+nh(q)+' noticias por día')}"/>`).join('')}<line x1="5" x2="245" y1="70" y2="70" stroke="var(--bd)"/>${[0,6,12,18].map(j=>`<text class="mut" x="${(5+j*b+b/2).toFixed(1)}" y="81" text-anchor="middle" font-size="9">${j} h</text>`).join('')}</svg></div>`;}).join('')+`</div><p class="sub">Promedio de noticias por hora del día en cada medio, con la misma escala vertical para poder compararlos. Mayor proporción de publicaciones entre las 22:00 y las 05:59: <b>${esc(mn)}</b> (${(noche(mn)*100).toFixed(0)}%).</p>`;
-}
-function renderSeries(){renderSeriesExtra().catch(e=>console.error(e));
-  const S=D.ser,vacio=['#sres','#ssvg','#sper','#spru','#smet','#sinfo'];
+function renderSeries(){
+  const S=D.ser,vacio=['#sres','#ssvg','#sper','#sfin','#scalor','#sacf','#sstl','#satip','#spru','#smet','#svida','#sinfo'];
   if(!S||!S.ok){
     vacio.forEach(i=>$(i).innerHTML='');
     $('#ssvg').innerHTML='<p class="sub">'+esc(S&&S.motivo?S.motivo:'La serie de tiempo no está disponible en esta actualización')+'.</p>';
@@ -765,9 +699,11 @@ function renderSeries(){renderSeriesExtra().catch(e=>console.error(e));
   s+=`<polygon points="${up.concat(lo).join(' ')}" fill="#b8731a" fill-opacity=".2"/>`;
   s+=`<polyline fill="none" stroke="#3b6fc4" stroke-width="1.6" points="${hs.map((t,i)=>X(t).toFixed(1)+','+Y(S.serie.n[i]).toFixed(1)).join(' ')}"/>`;
   s+=`<polyline fill="none" stroke="#b8731a" stroke-width="2.4" points="${hf.map((t,i)=>X(t).toFixed(1)+','+Y(S.pronostico.media[i]).toFixed(1)).join(' ')}"/>`;
+  const rf=S.pronostico.real||[],ir=rf.map((v,i)=>v==null?-1:i).filter(i=>i>=0);
+  if(ir.length) s+=`<polyline fill="none" stroke="#3b6fc4" stroke-width="2.2" points="${ir.map(i=>X(hf[i]).toFixed(1)+','+Y(rf[i]).toFixed(1)).join(' ')}"/>`+ir.map(i=>`<circle cx="${X(hf[i]).toFixed(1)}" cy="${Y(rf[i]).toFixed(1)}" r="4" fill="#3b6fc4" fill-opacity="0" data-tip="${esc(fmtF(S.pronostico.h[i])+'\nreal: '+rf[i]+' noticias\npronóstico: '+nh(S.pronostico.media[i]))}"/>`).join('');
   hs.forEach((t,i)=>{s+=`<circle cx="${X(t).toFixed(1)}" cy="${Y(S.serie.n[i]).toFixed(1)}" r="4" fill="#3b6fc4" fill-opacity="0" data-tip="${esc(fmtF(S.serie.h[i])+'\n'+S.serie.n[i]+' noticias publicadas')}"/>`;});
   hf.forEach((t,i)=>{s+=`<circle cx="${X(t).toFixed(1)}" cy="${Y(S.pronostico.media[i]).toFixed(1)}" r="4" fill="#b8731a" fill-opacity="0" data-tip="${esc(fmtF(S.pronostico.h[i])+'\npronóstico: '+nh(S.pronostico.media[i])+' noticias\nrango del 80%: '+nh(S.pronostico.bajo[i])+' a '+nh(S.pronostico.alto[i]))}"/>`;});
-  $('#sres').innerHTML=`<b>${P.n_noticias}</b> noticias en <b>${P.n_dias}</b> días completos (${esc(fmtD(P.inicio))} – ${esc(fmtD(P.fin))}) · promedio <b>${nh(P.promedio_hora)}</b> por hora · mejor modelo: <b>${esc(NOM_MOD[mej.id])}</b>`;
+  $('#sres').innerHTML=`<b>${P.n_noticias}</b> noticias en <b>${P.n_dias}</b> días completos (${esc(fmtD(P.inicio))} – ${esc(fmtD(P.fin))}) · promedio <b>${nh(P.promedio_hora)}</b> por hora · mejor modelo: <b>${esc(NOM_MOD[mej.id])}</b>`+(P.modo==='manual'?' · lapso elegido a mano':'')+(P.aviso?`<div class="note warn">${esc(P.aviso)}.</div>`:'')+(ir.length?`<div class="note">En las ${ir.length} horas del pronóstico que ya ocurrieron se publicaron <b>${rf.filter(v=>v!=null).reduce((a,b)=>a+b,0)}</b> noticias y el modelo esperaba <b>${nh(ir.reduce((a,i)=>a+S.pronostico.media[i],0))}</b>.</div>`:'');
   $('#ssvg').innerHTML=`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Noticias por hora y pronóstico">${s}</svg><p><span class="badge" style="background:#3b6fc4">Noticias publicadas por hora</span> <span class="badge" style="background:#b8731a">Pronóstico próximas 24 h (${esc(NOM_MOD[S.pronostico.modelo])}, rango del 80%)</span></p>`;
 
   /* gráfico 2: promedio por hora del día */
@@ -793,6 +729,67 @@ function renderSeries(){renderSeriesExtra().catch(e=>console.error(e));
   const orden=M.slice().sort((a,b)=>a.rmse-b.rmse);
   const lectura=m=>m.id==='base'?'Referencia: si un modelo no le gana a esto, no aprendió nada':(base&&m.rmse<base.rmse?nh((1-m.rmse/base.rmse)*100)+'% menos error que la referencia':'No mejora a la referencia');
   $('#smet').innerHTML=`<div class="tw"><table><thead><tr><th>Modelo</th><th>RMSE</th><th>MAE</th><th>Lectura</th></tr></thead><tbody>${orden.map(m=>`<tr><td><b>${esc(NOM_MOD[m.id])}</b>${m.id===mej.id?' <span class="badge" style="background:#2e7d4f">mejor</span>':''}</td><td>${fx(m.rmse)}</td><td>${fx(m.mae)}</td><td>${esc(lectura(m))}</td></tr>`).join('')}</tbody></table></div>`;
+
+  /* fin de semana contra días hábiles */
+  const fs=S.fin_semana;
+  if(fs&&fs.habil>0&&fs.finde!=null){const d=(1-fs.finde/fs.habil)*100;$('#sfin').innerHTML=`Sábado y domingo se publica <b>${nh(Math.abs(d))}% ${d>=0?'menos':'más'}</b> que en días hábiles (${nh(fs.finde)} contra ${nh(fs.habil)} noticias por hora). Con pocos fines de semana en el lapso, es una pista y no una conclusión.`;}
+
+  /* mapa de calor: medio por hora */
+  if(S.mapa_calor){
+    const mc=S.mapa_calor,Lm=118,cw=(W-Lm-Rr)/24,rh=30,Hh=mc.medios.length*rh+44,mxv=Math.max(...mc.valores.flat(),0.01);
+    let q='';
+    mc.medios.forEach((m,r)=>{
+      q+=`<text x="${Lm-8}" y="${14+r*rh+rh/2+4}" text-anchor="end" font-size="12" fill="var(--tx)">${esc(m)}</text>`;
+      mc.valores[r].forEach((v,c)=>{q+=`<rect x="${(Lm+c*cw+1).toFixed(1)}" y="${14+r*rh+1}" width="${(cw-2).toFixed(1)}" height="${rh-2}" rx="3" fill="${color(m)}" fill-opacity="${(0.08+0.92*v/mxv).toFixed(2)}" data-tip="${esc(m+' · '+String(c).padStart(2,'0')+':00\npromedio: '+nh(v)+' noticias por hora')}"/>`;});
+    });
+    for(let c=0;c<24;c+=2) q+=`<text class="mut" x="${(Lm+c*cw+cw/2).toFixed(1)}" y="${14+mc.medios.length*rh+16}" text-anchor="middle" font-size="11">${String(c).padStart(2,'0')}h</text>`;
+    const pico=mc.medios.map((m,r)=>{const v=mc.valores[r];return esc(m)+' a las '+String(v.indexOf(Math.max(...v))).padStart(2,'0')+'h';}).join(' · ');
+    $('#scalor').innerHTML=`<svg viewBox="0 0 ${W} ${Hh}" role="img" aria-label="Mapa de calor de publicación por medio y hora">${q}</svg><p class="sub">Hora de mayor publicación: ${pico}.</p>`;
+  }
+
+  /* autocorrelación */
+  if(S.autocorrelacion){
+    const ac=S.autocorrelacion.valores,lim=S.autocorrelacion.limite,H3=230,pt=14,ph3=170,y0=Math.min(-0.2,Math.floor(Math.min(...ac)*5)/5),y1=1,
+      Ya=v=>pt+ph3-(v-y0)/(y1-y0)*ph3,bw3=(W-L-Rr)/ac.length;
+    let a='';
+    [y0,0,0.5,1].forEach(v=>{a+=`<line x1="${L}" x2="${W-Rr}" y1="${Ya(v)}" y2="${Ya(v)}" stroke="var(--bd)"/><text class="mut" x="${L-8}" y="${Ya(v)+4}" text-anchor="end" font-size="11">${nh(v)}</text>`;});
+    [lim,-lim].forEach(v=>{a+=`<line x1="${L}" x2="${W-Rr}" y1="${Ya(v)}" y2="${Ya(v)}" stroke="#b8731a" stroke-dasharray="4 4"/>`;});
+    ac.forEach((v,i)=>{const lag=i+1,x=L+i*bw3,y=Ya(Math.max(v,0)),hh=Math.abs(Ya(v)-Ya(0));
+      a+=`<rect x="${(x+1).toFixed(1)}" y="${(v>=0?Ya(v):Ya(0)).toFixed(1)}" width="${(bw3-2).toFixed(1)}" height="${hh.toFixed(1)}" fill="${lag%24===0?'#d97706':'#3b6fc4'}" data-tip="${esc('retraso de '+lag+' h\nautocorrelación: '+fx(v,2))}"/>`;
+      if(lag%12===0) a+=`<text class="mut" x="${(x+bw3/2).toFixed(1)}" y="${pt+ph3+16}" text-anchor="middle" font-size="11">${lag} h</text>`;});
+    const r24=ac[23];
+    $('#sacf').innerHTML=`<svg viewBox="0 0 ${W} ${H3}" role="img" aria-label="Autocorrelación de la serie">${a}</svg><p class="sub">${r24>lim?`A las 24 horas la autocorrelación es <b>${fx(r24,2)}</b>: lo que pasa a cierta hora se parece a lo que pasó a esa misma hora el día anterior. Por eso los modelos con estacionalidad (Holt-Winters, ARIMA) funcionan mejor que una recta.`:`A las 24 horas la autocorrelación es ${fx(r24,2)}: en este lapso el patrón diario no es claro.`}</p>`;
+  }
+
+  /* descomposición y horas atípicas */
+  if(S.descomposicion){
+    const De=S.descomposicion,Hs=340,pa=14,hA=110,pb=190,hB=110,n=hs.length;
+    const XS=t=>L+(t-hs[0])/(hs[n-1]-hs[0])*(W-L-Rr);
+    const tr=De.tendencia,tmin=Math.floor(Math.min(...tr)),tmax=Math.ceil(Math.max(...tr)),YT=v=>pa+hA-(v-tmin)/Math.max(tmax-tmin,1)*hA;
+    const res=De.residuo,sd=Math.sqrt(res.reduce((a,b)=>a+b*b,0)/res.length),cut=2.5*sd,rm=Math.ceil(Math.max(...res.map(Math.abs),cut)),YR=v=>pb+hB/2-v/rm*(hB/2);
+    let d='';
+    [tmin,(tmin+tmax)/2,tmax].forEach(v=>{d+=`<line x1="${L}" x2="${W-Rr}" y1="${YT(v)}" y2="${YT(v)}" stroke="var(--bd)"/><text class="mut" x="${L-8}" y="${YT(v)+4}" text-anchor="end" font-size="11">${nh(v)}</text>`;});
+    d+=`<text class="mut" x="${L}" y="${pa-3}" font-size="11">Tendencia (nivel general de noticias por hora)</text><text class="mut" x="${L}" y="${pb-8}" font-size="11">Residuo (lo que el ciclo diario no explica)</text>`;
+    d+=`<line x1="${L}" x2="${W-Rr}" y1="${YR(0)}" y2="${YR(0)}" stroke="var(--bd)"/>`+[cut,-cut].map(v=>`<line x1="${L}" x2="${W-Rr}" y1="${YR(v)}" y2="${YR(v)}" stroke="#b8731a" stroke-dasharray="4 4"/>`).join('');
+    let k=0;S.serie.h.forEach(hh=>{if(hh.slice(11,13)==='00'){if(k%Math.max(1,Math.ceil(P.n_dias/9))===0) d+=`<line x1="${XS(tms(hh))}" x2="${XS(tms(hh))}" y1="${pa}" y2="${pb+hB}" stroke="var(--bd)" stroke-dasharray="3 4"/><text class="mut" x="${XS(tms(hh))}" y="${Hs-6}" text-anchor="middle" font-size="11">${esc(fmtD(hh))}</text>`;k++;}});
+    d+=`<polyline fill="none" stroke="#3b6fc4" stroke-width="2.2" points="${hs.map((t,i)=>XS(t).toFixed(1)+','+YT(tr[i]).toFixed(1)).join(' ')}"/>`;
+    const bwr=Math.max(1,(W-L-Rr)/n-0.5);
+    res.forEach((v,i)=>{d+=`<rect x="${(XS(hs[i])-bwr/2).toFixed(1)}" y="${(v>=0?YR(v):YR(0)).toFixed(1)}" width="${bwr.toFixed(1)}" height="${Math.abs(YR(v)-YR(0)).toFixed(1)}" fill="${v>cut?'#d97706':'#98a2b3'}" data-tip="${esc(fmtF(S.serie.h[i])+'\nresiduo: '+fx(v,1)+(v>cut?'\nhora atípica':''))}"/>`;});
+    $('#sstl').innerHTML=`<svg viewBox="0 0 ${W} ${Hs}" role="img" aria-label="Tendencia y residuo de la serie">${d}</svg>`;
+    const at=S.atipicas||[];
+    $('#satip').innerHTML=at.length?`<h3>Horas con más noticias de lo esperado</h3><div class="tw"><table><thead><tr><th>Hora</th><th>Noticias</th><th>Esperadas</th><th>Titulares de esa hora</th></tr></thead><tbody>${at.map(a=>`<tr><td>${esc(fmtF(a.h))}</td><td><b>${a.n}</b></td><td>${nh(a.esperado)}</td><td>${(a.titulares||[]).map(t=>badge(t.m)+' '+esc(t.t)).join('<br>')}</td></tr>`).join('')}</tbody></table></div>`:'<p class="sub">En este lapso ninguna hora se aleja mucho de lo esperado.</p>';
+  }
+
+  /* cuánto dura una historia (se calcula en el navegador con las noticias del radar) */
+  (()=>{
+    const ev=new Map();D.noticias.forEach(n=>{if(n.h==null||!n.f) return;if(!ev.has(n.h)) ev.set(n.h,[]);ev.get(n.h).push(tms(n.f));});
+    const hh=D.hist.filter(x=>x.nm>=2&&x.n>=3&&ev.has(x.id)),cortes=[0,6,12,24,48,96,Infinity],et=['0 a 6 h','6 a 12 h','12 a 24 h','1 a 2 días','2 a 4 días','más de 4 días'],cnt=new Array(6).fill(0),dur=[];
+    hh.forEach(x=>{const ts=ev.get(x.id).sort((a,b)=>a-b);dur.push((ts[ts.length-1]-ts[0])/36e5);ts.slice(1).forEach(t=>{const hr=(t-ts[0])/36e5;cnt[cortes.findIndex((c,i)=>hr>=c&&hr<cortes[i+1])]++;});});
+    const tot=cnt.reduce((a,b)=>a+b,0);
+    if(!hh.length||!tot){$('#svida').innerHTML='<p class="sub">Aún no hay historias con suficientes noticias.</p>';return;}
+    dur.sort((a,b)=>a-b);const med=dur[Math.floor(dur.length/2)],fmt=v=>v<48?nh(v)+' horas':nh(v/24)+' días',mxc=Math.max(...cnt);
+    $('#svida').innerHTML=`<p>De <b>${hh.length}</b> historias, la mitad dura menos de <b>${fmt(med)}</b>, y <b>${nh(cnt.slice(0,4).reduce((a,b)=>a+b,0)/tot*100)}%</b> de sus noticias de seguimiento llegan en los primeros 2 días.</p>`+cnt.map((v,i)=>`<div class="bar"><span class="l" style="min-width:90px">${et[i]}</span><span class="tr"><i style="width:${(v/mxc*100).toFixed(0)}%;background:var(--ac)"></i></span><span class="v">${nh(v/tot*100)}%</span></div>`).join('')+`<p class="sub">Una historia empieza cuando el radar vio su primera noticia, así que las que comenzaron antes de que el radar corriera completo aparecen más cortas de lo real.</p>`;
+  })();
   $('#sinfo').innerHTML=`<div class="note">Se usaron <b>${P.n_dias} días completos</b>: los modelos se entrenaron con los primeros ${P.n_dias-P.dias_prueba} días y se probaron con los últimos ${P.dias_prueba}. RMSE y MAE son el error promedio en noticias por hora (mientras más bajos, mejor). El pronóstico de las próximas 24 horas usa ${esc(NOM_MOD[S.pronostico.modelo])} y la banda naranja es su rango del 80%. Última actualización: ${esc(S.generado)}.</div><div class="note warn">Esta serie mide <b>cuándo publican los medios</b>, no cuántas noticias hay en Bolivia: solo entran las noticias que estaban en portada cuando corrió el programa y está limitada por la cantidad que se descarga por medio. Con pocos días de datos es una prueba piloto y mejora cada día que se actualiza el proyecto.</div>`;
 }
 

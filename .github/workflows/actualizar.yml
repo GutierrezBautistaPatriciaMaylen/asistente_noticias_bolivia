@@ -9,11 +9,8 @@ on:
       limite:
         description: 'Noticias nuevas por medio (usa 50 la primera vez y 20 el uso diario)'
         default: '20'
-      desde:
-        description: 'Serie de tiempo: analizar desde esta fecha (AAAA-MM-DD). Vacío = automático'
-        default: ''
-      hasta:
-        description: 'Serie de tiempo: analizar hasta esta fecha (AAAA-MM-DD). Vacío = automático'
+      rangos_extra:
+        description: 'Lapsos extra para calcular con R, formato 2026-11-21_2026-11-28 (varios separados por coma). Opcional'
         default: ''
   push:
     branches: [main]
@@ -33,8 +30,7 @@ env:
   LANG: C.UTF-8
   LC_ALL: C.UTF-8
   LIMITE_POR_MEDIO: ${{ github.event.inputs.limite || '20' }}
-  SERIE_DESDE: ${{ github.event.inputs.desde || '' }}     # lapso de la serie de tiempo (vacío = automático)
-  SERIE_HASTA: ${{ github.event.inputs.hasta || '' }}
+  RANGOS_EXTRA: ${{ github.event.inputs.rangos_extra || '' }}
 
 jobs:
   actualizar:

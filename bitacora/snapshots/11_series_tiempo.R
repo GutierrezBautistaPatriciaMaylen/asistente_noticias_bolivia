@@ -1,0 +1,116 @@
+# Titulo: serie de tiempo del ritmo de publicacion (noticias por hora) y exportacion a JSON
+library(dplyr)
+library(lubridate)
+library(jsonlite)
+library(forecast)
+source("R/config.R")
+
+res_hist <- readRDS("datos/historias.rds")
+docs <- res_hist$docs
+
+# Titulo: parametros de la serie
+fecha_inicio_completa <- as.Date("2026-11-13")  # desde cuando el radar corre completo
+dias_max    <- 28    # se usan como maximo los ultimos 28 dias completos
+dias_prueba <- 4     # los ultimos 4 dias se reservan para probar los modelos
+min_dias    <- 10    # con menos dias no se ajustan modelos
+horas_pronostico <- 24
+if (!exists("hoy_serie")) hoy_serie <- as.Date(Sys.time(), tz = ZONA)
+
+iso <- function(x) paste0(format(x, "%Y-%m-%dT%H:%M:%S", tz = ZONA), "-04:00")
+rmse <- function(actual, predicho) sqrt(mean((actual - predicho)^2))
+mae  <- function(actual, predicho) mean(abs(actual - predicho))
+
+# valores por defecto para la bitacora de main.R
+n_horas_serie <- 0
+mejor_modelo  <- "ninguno"
+
+serie_web <- tryCatch({
+  # Titulo: dias completos disponibles (el dia de hoy queda fuera porque esta incompleto)
+  fechas <- with_tz(docs$fecha_hora[!is.na(docs$fecha_hora)], ZONA)
+  ultimo_dia <- min(hoy_serie - 1, as.Date(max(fechas), tz = ZONA) - 1)
+  primer_dia <- max(fecha_inicio_completa, ultimo_dia - dias_max + 1)
+  n_dias <- as.integer(ultimo_dia - primer_dia) + 1
+
+  if (n_dias < min_dias) {
+    list(ok = FALSE, generado = format(Sys.time(), "%d/%m/%Y %H:%M", tz = ZONA),
+         motivo = paste0("Solo hay ", max(n_dias, 0), " dias completos; se necesitan al menos ", min_dias))
+  } else {
+    inicio <- as.POSIXct(paste(primer_dia, "00:00:00"), tz = ZONA)
+    fin    <- as.POSIXct(paste(ultimo_dia, "23:00:00"), tz = ZONA)
+
+    # Titulo: noticias por hora (0 en las horas sin noticias)
+    por_hora <- tibble::tibble(hora = floor_date(fechas, "hour")) %>%
+      filter(hora >= inicio, hora <= fin) %>%
+      count(hora)
+    datos <- tibble::tibble(hora = seq(inicio, fin, by = "hour")) %>%
+      left_join(por_hora, by = "hora") %>%
+      mutate(noticias = ifelse(is.na(n), 0, n))
+    n_horas_serie <<- nrow(datos)
+
+    serie_ts <- ts(datos$noticias, frequency = 24)
+    n_prueba <- dias_prueba * 24
+    n_train  <- nrow(datos) - n_prueba
+    train_ts <- ts(datos$noticias[1:n_train], frequency = 24)
+    test     <- datos$noticias[(n_train + 1):nrow(datos)]
+
+    # Titulo: modelos (las noticias no pueden ser negativas, por eso se corta en 0)
+    positivo <- function(x) pmax(as.numeric(x), 0)
+    hw_pred    <- positivo(forecast(HoltWinters(train_ts), h = n_prueba)$mean)
+    arima_pred <- positivo(forecast(auto.arima(train_ts), h = n_prueba)$mean)
+    tiempo  <- 1:n_train
+    lm_fit  <- lm(as.numeric(train_ts) ~ tiempo)
+    lm_pred <- positivo(predict(lm_fit, newdata = data.frame(tiempo = (n_train + 1):(n_train + n_prueba))))
+    base_pred  <- rep(tail(as.numeric(train_ts), 24), dias_prueba)
+
+    preds <- list(hw = hw_pred, arima = arima_pred, lm = lm_pred, base = base_pred)
+    # los nombres que se muestran los pone el dashboard a partir del id (asi el JSON no lleva tildes)
+    metricas <- data.frame(
+      id = names(preds),
+      rmse = sapply(preds, function(p) round(rmse(test, p), 2)),
+      mae  = sapply(preds, function(p) round(mae(test, p), 2)),
+      row.names = NULL
+    )
+    mejor_modelo <<- metricas$id[which.min(metricas$rmse)]
+
+    # Titulo: pronostico de las proximas 24 horas con el mejor entre Holt-Winters y ARIMA
+    usa_hw <- metricas$rmse[metricas$id == "hw"] <= metricas$rmse[metricas$id == "arima"]
+    ajuste <- if (usa_hw) suppressWarnings(HoltWinters(serie_ts)) else auto.arima(serie_ts)
+    fc <- forecast(ajuste, h = horas_pronostico, level = 80)
+    horas_fc <- seq(fin + 3600, by = "hour", length.out = horas_pronostico)
+
+    # Titulo: promedio por hora del dia
+    perfil <- datos %>%
+      mutate(hora_dia = hour(hora)) %>%
+      group_by(hora_dia) %>%
+      summarise(promedio = round(mean(noticias), 2), .groups = "drop")
+
+    list(
+      ok = TRUE,
+      generado = format(Sys.time(), "%d/%m/%Y %H:%M", tz = ZONA),
+      periodo = list(inicio = iso(inicio), fin = iso(fin), n_horas = nrow(datos),
+                     n_dias = n_dias, dias_prueba = dias_prueba,
+                     n_noticias = sum(datos$noticias),
+                     promedio_hora = round(mean(datos$noticias), 2)),
+      serie = list(h = I(iso(datos$hora)), n = I(as.integer(datos$noticias))),
+      perfil = perfil,
+      prueba = list(h = I(iso(datos$hora[(n_train + 1):nrow(datos)])), real = I(as.integer(test)),
+                    hw = I(round(hw_pred, 2)), arima = I(round(arima_pred, 2)),
+                    lm = I(round(lm_pred, 2)), base = I(round(base_pred, 2))),
+      metricas = metricas,
+      mejor_modelo = mejor_modelo,
+      pronostico = list(modelo = if (usa_hw) "hw" else "arima",
+                        h = I(iso(horas_fc)),
+                        media = I(round(positivo(fc$mean), 2)),
+                        bajo = I(round(positivo(fc$lower[, 1]), 2)),
+                        alto = I(round(positivo(fc$upper[, 1]), 2)))
+    )
+  }
+}, error = function(e) {
+  message("Series de tiempo: no se pudo calcular (", conditionMessage(e), ")")
+  list(ok = FALSE, generado = format(Sys.time(), "%d/%m/%Y %H:%M", tz = ZONA),
+       motivo = "No se pudieron ajustar los modelos en esta actualizacion")
+})
+
+dir.create("docs/data", showWarnings = FALSE, recursive = TRUE)
+write_json(serie_web, "docs/data/series_tiempo.json", auto_unbox = TRUE, na = "null", digits = 5)
+message("Archivo generado: docs/data/series_tiempo.json")
